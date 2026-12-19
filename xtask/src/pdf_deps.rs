@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-const SHARED_REV: &str = "3d597d241e1480be136940bfa5b5ec39f19d73ee";
+const SHARED_REV: &str = "09dffd79c1935cdac8a0a403ff6003f188040da1";
 const PACKAGES: &[(&str, &str)] = &[
     ("craft-pdf", "0.1.0"),
     ("hayro", "0.7.1"),
@@ -40,7 +40,7 @@ fn validate(root: &Path, metadata: &Value) -> Result<(), String> {
         }
         matches.first().copied().ok_or_else(|| format!("missing {name}"))
     };
-    let source = format!("git+https://github.com/storytold/craft-libs?rev={SHARED_REV}#{SHARED_REV}");
+    let source = format!("git+https://github.com/dev1837457/craft-libs?rev={SHARED_REV}#{SHARED_REV}");
     for &(name, version) in PACKAGES {
         let package = one_package(name)?;
         if package.get("version").and_then(Value::as_str) != Some(version) || package.get("source").and_then(Value::as_str) != Some(source.as_str()) {
