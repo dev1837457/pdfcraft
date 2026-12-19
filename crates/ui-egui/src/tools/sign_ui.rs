@@ -176,6 +176,18 @@ impl SignDraft {
     }
 }
 
+#[cfg(any(windows, test))]
+impl SignDraft {
+    fn after_card_scan(&mut self, ids: &[DigitalIdEntry]) {
+        // Indices can now refer to a different card or a fallback file. Require a new selection.
+        self.selected = None;
+        self.confirm_remove = None;
+        self.step = SignStep::Choose;
+        self.error = (!ids.iter().any(|id| id.path.starts_with("windows:") && id.unusable.is_none()))
+            .then(|| tl!("No usable Windows signing certificate found. Check the card, reader and driver, then refresh again.").to_string());
+    }
+}
+
 impl Drop for SignDraft {
     fn drop(&mut self) {
         use zeroize::Zeroize as _;
@@ -404,6 +416,12 @@ impl PdfCraftApp {
                         // The store's Friendly Name beside the subject, so identities from one
                         // issuer that share a subject stay apart (issue #7232).
                         entry.name = display_name_for(&id.certificate, id.friendly_name.as_deref());
+                        // A CAC may present several certificates with the same subject.
+                        // Label the contentCommitment bit without guessing the key's hardware.
+                        if id.certificate.key_usage.is_some_and(|usage| usage & 2 != 0) {
+                            entry.name.push_str(" · ");
+                            entry.name.push_str(tl!("Non-repudiation").as_ref());
+                        }
                         self.digital_ids.push(entry);
                     }
                     // Certificates without a private key aren't identities; the rest are shown
@@ -938,6 +956,42 @@ mod tests {
     /// so the test data is not mistaken for a hard-coded credential (Sonar S2068 blocks nightlies).
     fn fixture_secret(tag: &str) -> String {
         format!("{tag}-fixture-12")
+    }
+
+    #[test]
+    fn card_refresh_never_switches_to_another_identity_at_the_same_index() {
+        let file = listed("test.p12", "Test");
+        let mut draft = SignDraft::new(0, None, None, None, std::slice::from_ref(&file));
+        assert!(draft.selected.is_some());
+        draft.after_card_scan(&[listed("windows:123", "Test")]);
+        assert!(draft.selected.is_none() && draft.error.is_none());
+        draft.after_card_scan(&[file]);
+        assert!(draft.selected.is_none() && draft.error.is_some());
+        let mut empty = SignDraft::new(0, None, None, None, &[]);
+        empty.after_card_scan(&[listed("windows:456", "Test")]);
+        assert!(empty.step == SignStep::Choose && empty.selected.is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn card_refresh_is_reachable_before_any_id_is_configured() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut h = Harness::builder().with_size(egui::vec2(1024.0, 768.0)).build_eframe(|cc| {
+            PdfCraftApp::install_runtime(&cc.egui_ctx);
+            let mut app = PdfCraftApp::for_unit_tests();
+            app.set_option(&cc.egui_ctx, "language", "en").unwrap();
+            app.os_key_store_ids = true;
+            app.sign_draft = Some(SignDraft::new(0, None, None, None, &[]));
+            app
+        });
+        h.run_steps(3);
+        let refresh = h.get_by_label("Refresh Windows digital IDs");
+        assert!(refresh.rect().is_positive());
+        // Exercise the empty result without contacting the tester's real card provider.
+        h.state_mut().sign_draft.as_mut().unwrap().after_card_scan(&[]);
+        h.run_steps(3);
+        h.get_by_label_contains("No usable Windows signing certificate");
+        h.get_by_label("Refresh Windows digital IDs");
     }
 
     fn listed(path: &str, name: &str) -> DigitalIdEntry {

@@ -57,6 +57,20 @@ for s in signatures(&doc, &bytes, &trust) {                                // li
 
 Not yet: revocation fetching (AIA/CRLDP extraction and a fetcher), timestamp-server
 configuration, FieldMDP locks, certificate security, direct PKCS #11 access to tokens.
+
+### Smart cards and CACs on Windows
+
+Insert the card and start a digital signature. Choose **Refresh Windows digital IDs**
+if the card was inserted after opening the dialog. Select the signing certificate by
+issuer and SHA-256 fingerprint prefix. The picker identifies certificates with the
+non-repudiation key usage. Refresh clears the selection to avoid switching keys
+when the store order changes. Keep the card inserted until signing finishes.
+Enter the PIN only in the Windows provider prompt. PdfCraft does not retry a failed PIN.
+
+The card needs a Windows driver that exposes its signing key to CNG and its certificate
+to the current user's Personal store. Legacy CSP-only and PKCS #11-only cards need
+compatible middleware. Scanning lists software identities in the same store too.
+
 macOS Keychain and Windows Current User Personal (My) store identities sign through
 `ExternalKey` without exporting private keys. Windows CNG supports RSA PKCS #1 v1.5 and
 ECDSA P-256/P-384; the store integration is tested with software-backed keys. A smart card
