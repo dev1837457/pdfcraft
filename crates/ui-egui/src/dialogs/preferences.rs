@@ -236,6 +236,7 @@ struct PrefsDraft {
     reopen_last_session: bool,
     restore_last_view: bool,
     reload_changed_files: bool,
+    vertical_tabs: bool,
     update_check_at_start: bool,
     show_secured_notice: bool,
     show_signature_badges: bool,
@@ -279,6 +280,7 @@ impl PrefsDraft {
             reopen_last_session: app.reopen_last_session,
             restore_last_view: app.restore_last_view,
             reload_changed_files: app.reload_changed_files,
+            vertical_tabs: app.vertical_tabs,
             update_check_at_start: app.update_check_at_start,
             show_secured_notice: app.show_secured_notice,
             show_signature_badges: app.show_signature_badges,
@@ -326,6 +328,7 @@ impl PrefsDraft {
             reopen_last_session: false,
             restore_last_view: true,
             reload_changed_files: true,
+            vertical_tabs: false,
             update_check_at_start: true,
             show_secured_notice: true,
             show_signature_badges: true,
@@ -676,6 +679,7 @@ impl PreferencesModel for Prefs<'_> {
             ("general.reopen", PrefValue::Bool(v)) => d.reopen_last_session = v,
             ("general.restore_view", PrefValue::Bool(v)) => d.restore_last_view = v,
             ("general.reload", PrefValue::Bool(v)) => d.reload_changed_files = v,
+            ("general.vertical_tabs", PrefValue::Bool(v)) => d.vertical_tabs = v,
             ("general.updates", PrefValue::Bool(v)) => d.update_check_at_start = v,
             ("general.secured_notice", PrefValue::Bool(v)) => d.show_secured_notice = v,
             ("general.signature_badges", PrefValue::Bool(v)) => d.show_signature_badges = v,
@@ -817,6 +821,7 @@ impl PreferencesModel for Prefs<'_> {
                 d.reopen_last_session = fresh.reopen_last_session;
                 d.restore_last_view = fresh.restore_last_view;
                 d.reload_changed_files = fresh.reload_changed_files;
+                d.vertical_tabs = fresh.vertical_tabs;
                 d.update_check_at_start = fresh.update_check_at_start;
                 d.show_secured_notice = fresh.show_secured_notice;
                 d.show_signature_badges = fresh.show_signature_badges;
@@ -921,6 +926,7 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.reopen_last_session = d.reopen_last_session;
         self.app.restore_last_view = d.restore_last_view;
         self.app.reload_changed_files = d.reload_changed_files;
+        self.app.vertical_tabs = d.vertical_tabs;
         self.app.update_check_at_start = d.update_check_at_start;
         self.app.show_secured_notice = d.show_secured_notice;
         self.app.show_signature_badges = d.show_signature_badges;
@@ -1004,6 +1010,7 @@ impl Prefs<'_> {
                 .help(tl!("Auto follows the system's text size. Pages always render at the display's full resolution.")),
             choice_row("general.tools_side", tl!("Tools panel side"), d.tools_right, &side_table()),
             choice_row("general.rail_side", tl!("Navigation rail side"), d.rail_right, &side_table()),
+            RowSpec::new("general.vertical_tabs", tl!("Show document tabs vertically"), RowKind::Bool(d.vertical_tabs)),
             choice_row("general.rail_controls", tl!("Page navigation controls"), d.controls_top, &controls_table()),
             choice_row("general.animation", tl!("Animation effects"), d.animation, &animation_table()),
         ];

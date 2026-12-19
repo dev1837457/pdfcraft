@@ -11,7 +11,7 @@ use craft::ui::popover::DropVeil;
 use craft::ui::runtime::env::WindowKey;
 use craft::ui::runtime::windows::{WindowHit, WindowHost};
 use craft::ui::runtime::{cursor, pointer};
-use craft::ui::shell::{AppShell, Slot, TitleBar};
+use craft::ui::shell::{AppShell, Slot, SlotSize, TitleBar};
 
 use crate::panes::Place;
 use crate::{PdfCraftApp, side_panels};
@@ -36,6 +36,7 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let fallback_rail = window_ui && !app.rail_controls_top && side_panels::rail_anchor(app).is_none();
     // The view controls in a bar above the document (#5240): the bar is its own row, so it never covers the page.
     let controls_bar = window_ui && app.rail_controls_top && app.active_ids().is_some() && !app.full_screen_document();
+    let vertical = window_ui && app.vertical_tabs && (!app.views.is_empty() || app.combine_tab.open);
     let out = AppShell::new(WindowKey::main())
         .toast_alignment(egui::Align2::CENTER_BOTTOM)
         .screen_mode(Bind::given(app.screen_mode))
@@ -54,6 +55,15 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 egui::ScrollArea::horizontal().id_salt("view-rail-top").auto_shrink([false, true]).show(ui, |ui| {
                     ui.horizontal(|ui| view_rail::show_top(app, ui));
                 });
+            },
+        )
+        .start(
+            Slot::new("document-tabs").visible(vertical).size(SlotSize::Content),
+            |_| None,
+            |ui, _, app: &mut PdfCraftApp| {
+                let width = 14.0 * ui.text_style_height(&egui::TextStyle::Body);
+                ui.set_width(width.min(ui.ctx().content_rect().width() * 0.32));
+                doc_tabs::strip(app, ui, Place::Main);
             },
         )
         .start(
@@ -150,7 +160,11 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 app.active = None;
                 app.combine_tab.focused = false;
             }
-            doc_tabs::strip(app, ui, Place::Main);
+            if app.vertical_tabs {
+                doc_tabs::open_button(ui);
+            } else {
+                doc_tabs::strip(app, ui, Place::Main);
+            }
         })
         .output;
     // The current pin can report the move cursor under controls. Reuse the platform hit regions,

@@ -60,9 +60,9 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
     let item_count = entries.len();
     let entries_ref = &entries;
     let wheel_viewport = ui.scope_id().with(("document tab wheel viewport", place));
+    let vertical = app.vertical_tabs && place == Place::Main;
     let make_strip = || {
         let mut strip = TabStrip::new(strip_label.clone())
-            .wheel_browse(wheel_viewport)
             .takes_drop(DropKind::new(DropPlace::Between, |_: &ListDrag<StripTab>, _| true))
             .can_close(move |key: &StripTab| entries_ref.iter().any(|entry| &entry.key == key && entry.closable))
             .reorder(ReorderRule::new())
@@ -74,6 +74,9 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
                 }
                 drag.keys.iter().all(|k| matches!(k, StripTab::View(_)))
             });
+        if !vertical {
+            strip = strip.wheel_browse(wheel_viewport);
+        }
         if let Some(selected) = selected.clone() {
             strip = strip.shown(selected);
         }
@@ -98,7 +101,7 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
         })
     };
 
-    let shown = show_strip_row(ui, place, entries.len(), make_strip, show_strip);
+    let shown = if vertical { Ok(show_strip(ui, make_strip().vertical())) } else { show_strip_row(ui, place, entries.len(), make_strip, show_strip) };
     let Ok(output) = shown else { return };
     let group_rects = paint_group_overlays(app, ui, &output.tab_rects);
     let response = output.response.response.clone();
@@ -186,6 +189,10 @@ fn open_button_label() -> String {
     }
 }
 
+pub(super) fn open_button(ui: &mut egui::Ui) -> egui::Rect {
+    Button::command("file.open").label(open_button_label()).variant(craft::theme::Variant::GHOST).icon(IconId::new("plus")).show(ui).response.rect
+}
+
 fn show_strip_row<'a>(
     ui: &mut egui::Ui,
     place: Place,
@@ -224,15 +231,7 @@ fn show_strip_row<'a>(
         let layout =
             if rtl != align_end { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
         let builder = egui::UiBuilder::new().max_rect(flow.to_physical(room)).layout(layout);
-        let shown_open = ui.scope_builder(builder, |ui| {
-            Button::command("file.open")
-                .label(open_button_label())
-                .variant(craft::theme::Variant::GHOST)
-                .icon(IconId::new("plus"))
-                .show(ui)
-                .response
-                .rect
-        });
+        let shown_open = ui.scope_builder(builder, open_button);
         let drawn = shown_open.response.rect.width();
         let open = shown_open.inner;
         if all_show {
