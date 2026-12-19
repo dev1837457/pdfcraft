@@ -146,6 +146,7 @@ impl PdfCraftApp {
             last_views: json_text(&self.last_views_to_save()),
             system_title_bar: Some(self.title_bar_choice == TitleBarPref::System),
             reload_changed_files: Some(self.reload_changed_files),
+            vertical_tabs: Some(self.vertical_tabs),
             update_check_at_start: Some(self.update_check_at_start),
             last_update_prompt_day: self.last_update_prompt_day,
             show_secured_notice: Some(self.show_secured_notice),
@@ -362,6 +363,9 @@ impl PdfCraftApp {
         if let Some(on) = s.system_title_bar {
             // The window follows in the next frame (`prepare_raw_input`).
             self.title_bar_choice = if on { TitleBarPref::System } else { TitleBarPref::Integrated };
+        }
+        if let Some(on) = s.vertical_tabs {
+            self.vertical_tabs = on;
         }
         if let Some(on) = s.reload_changed_files {
             self.reload_changed_files = on;

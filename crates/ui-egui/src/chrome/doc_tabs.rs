@@ -186,6 +186,146 @@ fn open_button_label() -> String {
     }
 }
 
+pub(super) fn open_button(ui: &mut egui::Ui) -> egui::Rect {
+    Button::command("file.open").label(open_button_label()).variant(craft::theme::Variant::GHOST).icon(IconId::new("plus")).show(ui).response.rect
+}
+
+fn request_menu(app: &mut PdfCraftApp, place: Place, key: StripTab) {
+    match key {
+        StripTab::View(key) => {
+            app.panes.tab_menu = Some((place, key));
+            app.editing_group = None;
+        }
+        StripTab::Group(gid) => {
+            app.panes.tab_menu = None;
+            if let Some(g) = app.group(gid) {
+                app.group_title_draft = g.title.clone();
+                app.editing_group = Some(gid);
+            }
+        }
+        StripTab::Combine => {
+            app.panes.tab_menu = None;
+            app.editing_group = None;
+        }
+    }
+}
+
+fn rename_view(app: &mut PdfCraftApp, ui: &egui::Ui, key: u64) {
+    let saved =
+        app.tab_with_key(key).and_then(|i| app.views.get(i)).map(|v| v.id).filter(|id| app.session.get(*id).is_some_and(|d| d.path.is_some()));
+    if let Some(id) = saved
+        && cfg!(not(target_arch = "wasm32"))
+    {
+        app.start_rename(ui.ctx(), id);
+    }
+}
+
+fn vertical_drop(app: &mut PdfCraftApp, ui: &egui::Ui, row: &egui::Response, target: u64) {
+    struct MovingTab(u64);
+    row.dnd_set_drag_payload(MovingTab(target));
+    let Some(moving) = row.dnd_hover_payload::<MovingTab>().filter(|m| m.0 != target) else { return };
+    let after = ui.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y >= row.rect.center().y));
+    let y = if after { row.rect.bottom() } else { row.rect.top() };
+    ui.painter().hline(row.rect.x_range(), y, ui.visuals().selection.stroke);
+    if row.dnd_release_payload::<MovingTab>().is_some()
+        && let Some(from) = app.tab_with_key(moving.0)
+        && let Some(at) = app.tab_with_key(target)
+    {
+        let tabs = app.tabs_in(Place::Main);
+        if let Some(i) = tabs.iter().filter(|&&v| v != from).position(|&v| v == at) {
+            app.move_tab_in_strip(from, &tabs, i + usize::from(after));
+        }
+    }
+}
+
+/// The main pane's alternative to the title strip. The split pane keeps its own strip.
+pub(super) fn vertical(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    let place = Place::Main;
+    let (entries, seen, _) = build_strip_entries(app, ui, place);
+    let active =
+        if app.combine_showing() { Some(StripTab::Combine) } else { app.active.and_then(|i| app.views.get(i)).map(|v| StripTab::View(v.pane.key)) };
+    let memory = ui.scope_id().with("vertical active document");
+    let changed = ui.ctx().data_mut(|d| {
+        let old = d.get_temp::<Option<StripTab>>(memory);
+        d.insert_temp(memory, active.clone());
+        old.as_ref() != Some(&active)
+    });
+    let height = ui.spacing().interact_size.y.max(ui.text_style_height(&egui::TextStyle::Body) * 1.8);
+    ui.set_width((height * 8.0).min(ui.ctx().content_rect().width() * 0.32));
+    let mut groups = Vec::new();
+    let mut close = None;
+    let list = ui.vertical(|ui| {
+        ui.strong(tl!("Documents"));
+        ui.separator();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for entry in entries {
+                let selected = active.as_ref() == Some(&entry.key);
+                ui.push_id(&entry.key, |ui| {
+                    ui.horizontal(|ui| {
+                        let reserve = if entry.closable { height + ui.spacing().item_spacing.x } else { 0.0 };
+                        let prefix = match entry.key {
+                            StripTab::Group(id) if app.group(id).is_some_and(|g| g.collapsed) => "▸ ",
+                            StripTab::Group(_) => "▾ ",
+                            _ if entry.modified => "● ",
+                            _ => "",
+                        };
+                        let label = format!("{prefix}{}", entry.label);
+                        let row = ui
+                            .add_sized(
+                                [(ui.available_width() - reserve).max(1.0), height],
+                                egui::Button::selectable(selected, label).truncate().sense(if matches!(entry.key, StripTab::View(_)) {
+                                    egui::Sense::click_and_drag()
+                                } else {
+                                    egui::Sense::click()
+                                }),
+                            )
+                            .on_hover_text(entry.tooltip.as_deref().unwrap_or(&entry.label));
+                        ui.ctx().accesskit_node_builder(row.id, |node| {
+                            if !matches!(entry.key, StripTab::Group(_)) {
+                                node.set_role(egui::accesskit::Role::Tab);
+                                node.set_selected(selected);
+                            }
+                        });
+                        if let StripTab::Group(id) = entry.key {
+                            groups.push((id, row.rect));
+                        }
+                        if let StripTab::View(key) = entry.key {
+                            vertical_drop(app, ui, &row, key);
+                        }
+                        if selected && changed {
+                            row.scroll_to_me(None);
+                        }
+                        if row.clicked() {
+                            select_strip_tab(app, entry.key.clone());
+                        }
+                        if row.double_clicked()
+                            && let StripTab::View(key) = entry.key
+                        {
+                            rename_view(app, ui, key);
+                        }
+                        if row.secondary_clicked() {
+                            request_menu(app, place, entry.key.clone());
+                        }
+                        if entry.closable
+                            && (ui.add_sized([height, height], egui::Button::new("×").frame(false)).on_hover_text(tl!("Close tab")).clicked()
+                                || row.middle_clicked())
+                        {
+                            close = Some(entry.key.clone());
+                        }
+                    });
+                });
+            }
+        });
+    });
+    show_group_editor(app, ui, place, &seen, &groups);
+    show_tab_context_menu(app, ui, place, &list.response);
+    match close {
+        Some(StripTab::View(key)) => app.tab_action(ui.ctx(), Action::Close(key)),
+        Some(StripTab::Combine) => app.close_combine_tab(ui.ctx()),
+        _ => {}
+    }
+}
+
 fn show_strip_row<'a>(
     ui: &mut egui::Ui,
     place: Place,
@@ -224,15 +364,7 @@ fn show_strip_row<'a>(
         let layout =
             if rtl != align_end { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
         let builder = egui::UiBuilder::new().max_rect(flow.to_physical(room)).layout(layout);
-        let shown_open = ui.scope_builder(builder, |ui| {
-            Button::command("file.open")
-                .label(open_button_label())
-                .variant(craft::theme::Variant::GHOST)
-                .icon(IconId::new("plus"))
-                .show(ui)
-                .response
-                .rect
-        });
+        let shown_open = ui.scope_builder(builder, |ui| open_button(ui));
         let drawn = shown_open.response.rect.width();
         let open = shown_open.inner;
         if all_show {
@@ -345,16 +477,7 @@ fn handle_strip_output(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place, entri
             }
             // Double-clicking a saved document's tab renames its file, as in Finder and File Explorer.
             CollectionEvent::Activate(StripTab::View(key)) => {
-                let saved = app
-                    .tab_with_key(key)
-                    .and_then(|i| app.views.get(i))
-                    .map(|v| v.id)
-                    .filter(|id| app.session.get(*id).is_some_and(|d| d.path.is_some()));
-                if let Some(id) = saved
-                    && cfg!(not(target_arch = "wasm32"))
-                {
-                    app.start_rename(ui.ctx(), id);
-                }
+                rename_view(app, ui, key);
             }
             CollectionEvent::Reorder(edit) => {
                 if let (Some(moved), true) = (edit.value(), matches!(edit, EditEvent::Set { .. } | EditEvent::Commit { .. })) {
@@ -406,23 +529,7 @@ fn handle_strip_output(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place, entri
     }
 
     if let Some(request) = output.menu {
-        match request.key {
-            StripTab::View(key) => {
-                app.panes.tab_menu = Some((place, key));
-                app.editing_group = None;
-            }
-            StripTab::Group(gid) => {
-                app.panes.tab_menu = None;
-                if let Some(g) = app.group(gid) {
-                    app.group_title_draft = g.title.clone();
-                    app.editing_group = Some(gid);
-                }
-            }
-            StripTab::Combine => {
-                app.panes.tab_menu = None;
-                app.editing_group = None;
-            }
-        }
+        request_menu(app, place, request.key);
     }
 }
 

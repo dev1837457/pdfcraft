@@ -1438,6 +1438,27 @@ fn tab<'h>(h: &'h Harness<'static, PdfCraftApp>, name: &str) -> egui_kittest::No
 }
 
 #[test]
+fn vertical_tabs_stack_and_switch_documents() {
+    let mut h = harness();
+    h.run_steps(3);
+    assert!(tab(&h, "a.pdf").rect().right() <= tab(&h, "b.pdf").rect().left());
+    h.state_mut().vertical_tabs = true;
+    let settings = h.state().settings_snapshot();
+    h.state_mut().vertical_tabs = false;
+    h.state_mut().apply_settings(&settings);
+    h.run_steps(4);
+    assert!(tab(&h, "a.pdf").rect().bottom() <= tab(&h, "b.pdf").rect().top());
+    tab(&h, "a.pdf").click();
+    h.run_steps(3);
+    assert!(h.state().window_title.starts_with("a.pdf"));
+    let from = tab(&h, "a.pdf").rect().center();
+    let to = tab(&h, "b.pdf").rect().center_bottom() - egui::vec2(0.0, 3.0);
+    drag(&mut h, from, to);
+    assert!(tab(&h, "b.pdf").rect().bottom() <= tab(&h, "a.pdf").rect().top());
+    assert!(h.state().window_title.starts_with("a.pdf"));
+}
+
+#[test]
 fn the_window_title_marks_unsaved_changes_until_saved() {
     use pdfcraft_engine::Edit;
     // Removed on drop, so a failing assert below doesn't leave it behind.
