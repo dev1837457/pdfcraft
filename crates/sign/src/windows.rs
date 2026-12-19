@@ -158,7 +158,7 @@ fn entries(with_friendly_names: bool) -> Result<Entries, SignError> {
                 drop(key);
             }
             // The key opens only with a prompt (strong private key protection, a PIN): usable.
-            Err(CngError::WindowsError(NTE_SILENT_CONTEXT | NTE_UI_REQUIRED)) => {}
+            Err(CngError::WindowsError(code)) if needs_prompt(code) => {}
             Err(e) => {
                 let no_private_key = e == CngError::WindowsError(CRYPT_E_NO_KEY_PROPERTY);
                 let reason = if no_private_key {
@@ -261,6 +261,13 @@ const CRYPT_E_NO_KEY_PROPERTY: u32 = 0x8009_200B;
 // An NTSTATUS (ntstatus.h) that some key providers pass through unchanged.
 const STATUS_NOT_FOUND: u32 = 0xC000_0225;
 
+// Some providers return the smart-card status directly on a silent open.
+// Only defer authentication. A failed PIN or a blocked card must never trigger a retry.
+const SCARD_W_CARD_NOT_AUTHENTICATED: u32 = 0x8010_006F;
+fn needs_prompt(code: u32) -> bool {
+    matches!(code, NTE_SILENT_CONTEXT | NTE_UI_REQUIRED | SCARD_W_CARD_NOT_AUTHENTICATED)
+}
+
 /// A CNG error with the Windows code and, for the usual ones, what it means.
 fn describe(e: &CngError) -> String {
     let CngError::WindowsError(code) = e else { return e.to_string() };
@@ -281,8 +288,12 @@ fn describe(e: &CngError) -> String {
         }
         NTE_NOT_SUPPORTED => "its key provider doesn't support the operation",
         NTE_DEVICE_NOT_READY | NTE_DEVICE_NOT_FOUND => "the smart card or token isn't available",
-        NTE_USER_CANCELLED => "the request was cancelled",
-        NTE_SILENT_CONTEXT | NTE_UI_REQUIRED => "the key needs a prompt to open",
+        NTE_USER_CANCELLED | 0x8010_006E | 0x8010_0002 => "the request was cancelled",
+        0x8010_002E => "Windows found no smart card reader",
+        0x8010_0069 => "the smart card was removed. Reinsert it and refresh the digital IDs",
+        0x8010_006B | 0x8010_002A => "the smart card rejected the PIN. Repeated attempts can block the card",
+        0x8010_006C => "the smart card PIN is blocked. Contact the card issuer",
+        code if needs_prompt(code) => "the key needs a prompt to open",
         CRYPT_E_NO_KEY_PROPERTY => "the certificate has no private key",
         0x8010_0000..=0x8010_FFFF => "the smart card isn't available",
         _ => return format!("Windows error 0x{code:08X}"),
@@ -293,6 +304,15 @@ fn describe(e: &CngError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn silent_card_discovery_defers_authentication_but_never_retries_a_pin_failure() {
+        assert!(needs_prompt(0x8010_006F));
+        for (code, meaning) in [(0x8010_006B, "rejected"), (0x8010_006C, "blocked"), (0x8010_0069, "removed"), (0x8010_006E, "cancelled")] {
+            assert!(!needs_prompt(code));
+            assert!(describe(&CngError::WindowsError(code)).contains(meaning));
+        }
+    }
 
     #[test]
     fn errors_are_explained_with_their_code() {

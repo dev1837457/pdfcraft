@@ -64,6 +64,8 @@ impl ItemSource<usize> for IdRows<'_> {}
 /// What a pass of the body asks of the app, which the body cannot do while it borrows the draft.
 #[derive(Default)]
 struct Asked {
+    #[cfg(windows)]
+    refresh_cards: bool,
     /// Remove the digital ID at this list index (its confirmation was accepted).
     remove: Option<usize>,
     /// Browse… for a Digital ID file.
@@ -100,6 +102,8 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let mut asked = Asked::default();
     let mut open = true;
     let out = {
+        #[cfg(windows)]
+        let can_scan = app.os_key_store_ids;
         let PdfCraftApp { sign_draft, digital_ids, signature, .. } = &mut *app;
         let Some(draft) = sign_draft.as_mut() else { return };
         let ids: &[DigitalIdEntry] = digital_ids;
@@ -113,6 +117,11 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             .accept_stays_open(true)
             .extra_buttons(extras)
             .show(ui, |ui, _, d| {
+                #[cfg(windows)]
+                if can_scan && d.step != SignStep::SignAs && d.confirm_remove.is_none() {
+                    caption(tl!("For a smart card or CAC, insert the card and refresh. Choose the signing certificate. Look for Non-repudiation if several certificates share your name.")).show(ui);
+                    asked.refresh_cards = Button::new(tl!("Refresh Windows digital IDs")).show(ui).clicked();
+                }
                 match d.step {
                     SignStep::Choose => choose(ui, d, ids, &mut asked),
                     SignStep::Configure => configure(ui, d, &mut asked),
@@ -151,6 +160,14 @@ fn removable(d: &SignDraft, ids: &[DigitalIdEntry]) -> Option<usize> {
 
 /// Carries out the footer button picked this pass and what the body asked.
 fn run(ctx: &egui::Context, app: &mut PdfCraftApp, step: SignStep, picked: Option<usize>, asked: Asked) {
+    #[cfg(windows)]
+    if asked.refresh_cards {
+        app.refresh_os_key_store_ids();
+        if let Some(d) = app.sign_draft.as_mut() {
+            d.after_card_scan(&app.digital_ids);
+        }
+        return;
+    }
     if let Some(i) = asked.remove {
         app.remove_digital_id(i);
     }
@@ -234,7 +251,7 @@ fn details(e: &DigitalIdEntry) -> String {
     let store = if e.path.starts_with("keychain:") {
         tl!("Keychain  ·  ").to_string()
     } else if e.path.starts_with("windows:") {
-        tl!("Windows store  ·  ").to_string()
+        format!("{}  ·  SHA-256 {}…  ·  ", tl!("Windows store"), e.path.trim_start_matches("windows:").chars().take(12).collect::<String>())
     } else {
         String::new()
     };
@@ -254,6 +271,7 @@ fn details(e: &DigitalIdEntry) -> String {
 /// Sign with a Digital ID: the list of IDs, unusable ones with their reason, and the removal question.
 fn choose(ui: &mut egui::Ui, d: &mut SignDraft, ids: &[DigitalIdEntry], asked: &mut Asked) {
     caption(tl!("Choose the digital ID that you want to use for signing:")).show(ui);
+    error(ui, &d.error);
     if ids.is_empty() {
         caption(tl!("No digital IDs yet.")).show(ui);
     } else {
@@ -535,7 +553,9 @@ fn sign_as(
     }
     if in_os_key_store {
         let note = if entry.path.starts_with("windows:") {
-            tl!("The key is in the Windows certificate store, which may ask to allow PdfCraft to use it.")
+            tl!(
+                "Windows may ask for permission to sign. For a smart card or CAC, keep the card inserted and enter the PIN only in the provider’s prompt."
+            )
         } else {
             tl!("The key is in the macOS Keychain, which may ask to allow PdfCraft to use it.")
         };
